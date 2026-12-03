@@ -1,4 +1,4 @@
-// main.js — STUDENT FILE. Loads a model and its texture, then draws it every frame.
+// main.js - STUDENT FILE. Loads a model and its texture, then draws it every frame.
 //
 // Read this file top to bottom: main() runs the startup steps in order,
 // loadModel() shows how we wait for files, and render() draws one frame.
@@ -42,6 +42,11 @@ let uniforms;        // uniform locations, by name
 let camera;          // OrbitCamera from helpers.js
 let currentModel = null; // what render() draws: { vao, indexCount, texture, hasUVs, buffers }
 let latestLoadId = 0;    // see loadModel()
+let currentLevel = 0;    // active level tab
+
+const LEVEL_NOTES = {
+  0: 'Level 0: textured model viewer with orbit camera.',
+};
 
 // -----------------------------------------------------------------------------
 // Startup
@@ -85,10 +90,26 @@ async function main() {
   });
   document.getElementById('reset-view').addEventListener('click', () => camera.reset());
 
+  setupLevelTabs();
+
   // TODO (UI controls): connect your light controls in index.html here.
 
   // Step 4: everything is ready, so start drawing.
   requestAnimationFrame(render);
+}
+
+function setupLevelTabs() {
+  const tabs = document.querySelectorAll('#level-tabs button[data-level]');
+  tabs.forEach((button) => {
+    button.addEventListener('click', () => {
+      const level = Number(button.dataset.level);
+      if (Number.isNaN(level)) return;
+      currentLevel = level;
+      tabs.forEach((tab) => tab.classList.toggle('active', tab === button));
+      const note = document.getElementById('level-note');
+      if (note) note.textContent = LEVEL_NOTES[level] ?? '';
+    });
+  });
 }
 
 // -----------------------------------------------------------------------------

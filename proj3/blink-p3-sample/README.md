@@ -1,10 +1,12 @@
-# Project 3 Starter: Textured Model Viewer
+# PRISM: A Chromatic Light Show
 
-This starter loads a textured triangle mesh from an OBJ file and draws it with WebGL2,
-with its texture and **no lighting**. You can orbit, pan and zoom with the mouse.
-You will build on it in Project 3.
+Project 3: Graphics-BLINK (WebGL2, no Three.js). Built from the course `blink-p3-sample` starter.
 
-## Running it
+**Live site:** [https://shivamkgate.github.io/ComputerGraphics2026/proj3/blink-p3-sample/](https://shivamkgate.github.io/ComputerGraphics2026/proj3/blink-p3-sample/)
+
+Author: Shivam Sinay Kharangate
+
+## Running it locally
 
 Browsers block pages opened as `file://` from loading other files, so you need a
 local web server. From this folder, run **one** of these:
@@ -30,6 +32,7 @@ After editing a shader, reload the page. If changes don't show up, do a hard rel
 | Mouse wheel | Zoom |
 | R or **Reset view** | Back to the starting view |
 | Model dropdown | Switch between Spot and the teapot |
+| Level tabs | Switch project levels |
 
 ## Files
 
