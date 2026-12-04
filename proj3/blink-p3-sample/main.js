@@ -33,6 +33,19 @@ const FIELD_OF_VIEW = (45 * Math.PI) / 180;
 // the shader would get choppy after a few hours, so we wrap it around instead.
 const TIME_WRAP_SECONDS = 1000;
 
+// fixed level 1 lighting preset
+const LEVEL1_LIGHTS = {
+  ambientColor: [1.0, 1.0, 1.0],
+  ambientIntensity: 0.18,
+  dirDir: [0.4, 0.85, 0.35], // towards the light
+  dirColor: [1.0, 0.96, 0.9],
+  dirIntensity: 0.85,
+  pointPos: [1.4, 1.1, 1.6],
+  pointColor: [0.55, 0.75, 1.0],
+  pointIntensity: 1.1,
+  shininess: 48.0,
+};
+
 // -----------------------------------------------------------------------------
 // State shared between the functions below
 // -----------------------------------------------------------------------------
@@ -43,9 +56,11 @@ let camera;          // OrbitCamera from helpers.js
 let currentModel = null; // what render() draws: { vao, indexCount, texture, hasUVs, buffers }
 let latestLoadId = 0;    // see loadModel()
 let currentLevel = 0;    // active level tab
+let customTexture = null; // Level 1 alternate texture (canvas-generated)
 
 const LEVEL_NOTES = {
   0: 'Level 0: textured model viewer with orbit camera.',
+  1: 'Level 1: Blinn-Phong lighting (ambient, directional, point) with a custom texture.',
 };
 
 // -----------------------------------------------------------------------------
@@ -73,9 +88,14 @@ async function main() {
   uniforms = getUniforms(gl, program, [
     'uModel', 'uView', 'uProjection', 'uNormalMatrix',
     'uTexture', 'uHasTexture', 'uFallbackColor', 'uTime',
-    // TODO (lighting): add the names of your light and material uniforms here.
+    'uUseLighting', 'uCameraPos',
+    'uAmbientColor', 'uAmbientIntensity',
+    'uDirLightDir', 'uDirLightColor', 'uDirLightIntensity',
+    'uPointLightPos', 'uPointLightColor', 'uPointLightIntensity',
+    'uShininess',
   ]);
 
+  customTexture = createTexture(gl, makeCustomTextureImage());
   camera = new OrbitCamera(canvas);
 
   // Step 2: load the first model. `await` pauses main() here until the OBJ
@@ -110,6 +130,25 @@ function setupLevelTabs() {
       if (note) note.textContent = LEVEL_NOTES[level] ?? '';
     });
   });
+}
+
+function makeCustomTextureImage() {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#2a0a08';
+  ctx.fillRect(0, 0, size, size);
+  ctx.strokeStyle = '#ff6a1a';
+  ctx.lineWidth = 18;
+  for (let i = -size; i < size * 2; i += 36) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + size, size);
+    ctx.stroke();
+  }
+  return canvas;
 }
 
 // -----------------------------------------------------------------------------
@@ -188,6 +227,10 @@ function setStatus(text) {
 // The browser calls render() once per screen refresh (usually 60 times a
 // second) and passes the time in milliseconds since the page loaded.
 function render(timeMs) {
+  if (!currentModel) {
+    requestAnimationFrame(render);
+    return;
+  }
   resizeCanvasToDisplaySize(gl.canvas);
   gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
   gl.clearColor(...BACKGROUND_COLOR);
@@ -211,17 +254,31 @@ function render(timeMs) {
   gl.uniformMatrix3fv(uniforms.uNormalMatrix, false, normalMatrix);
   gl.uniform1f(uniforms.uTime, (timeMs / 1000) % TIME_WRAP_SECONDS);
 
-  // --- Texture ---
+  // level 0: original model texture, no lighting.
+  // level 1: custom stripe texture + Blinn-Phong lights.
+  const useLighting = currentLevel >= 1;
+  const activeTexture = useLighting ? customTexture : currentModel.texture;
+
   gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, currentModel.texture);
-  gl.uniform1i(uniforms.uTexture, 0); // the sampler reads from texture unit 0
+  gl.bindTexture(gl.TEXTURE_2D, activeTexture);
+  gl.uniform1i(uniforms.uTexture, 0);
   gl.uniform1i(uniforms.uHasTexture, currentModel.hasUVs ? 1 : 0);
   gl.uniform3fv(uniforms.uFallbackColor, FALLBACK_COLOR);
 
-  // TODO (lighting): send light and material values to the shaders here,
-  // e.g. the camera position from camera.getPosition().
-
-  // TODO (artistic): update any values that change over time here.
+  gl.uniform1i(uniforms.uUseLighting, useLighting ? 1 : 0);
+  if (useLighting) {
+    const L = LEVEL1_LIGHTS;
+    gl.uniform3fv(uniforms.uCameraPos, camera.getPosition());
+    gl.uniform3fv(uniforms.uAmbientColor, L.ambientColor);
+    gl.uniform1f(uniforms.uAmbientIntensity, L.ambientIntensity);
+    gl.uniform3fv(uniforms.uDirLightDir, L.dirDir);
+    gl.uniform3fv(uniforms.uDirLightColor, L.dirColor);
+    gl.uniform1f(uniforms.uDirLightIntensity, L.dirIntensity);
+    gl.uniform3fv(uniforms.uPointLightPos, L.pointPos);
+    gl.uniform3fv(uniforms.uPointLightColor, L.pointColor);
+    gl.uniform1f(uniforms.uPointLightIntensity, L.pointIntensity);
+    gl.uniform1f(uniforms.uShininess, L.shininess);
+  }
 
   // --- Draw ---
   gl.bindVertexArray(currentModel.vao);
