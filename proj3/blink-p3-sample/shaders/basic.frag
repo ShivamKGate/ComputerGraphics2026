@@ -7,6 +7,8 @@ in vec3 vWorldNormal;   // interpolated normals aren't unit length anymore, so n
 in vec3 vWorldPosition;
 
 uniform sampler2D uTexture;
+uniform sampler2D uTextureAlt;
+uniform float uTextureBlend;
 uniform bool uHasTexture;
 uniform vec3 uFallbackColor;
 uniform float uTime;
@@ -23,6 +25,15 @@ uniform vec3 uPointLightPos; // pointing light position in world space
 uniform vec3 uPointLightColor;
 uniform float uPointLightIntensity;
 uniform float uShininess; // how tight the specular highlight is
+uniform float uSpecularScale; // material preset: matte vs shiny
+
+// spot light for level 2
+uniform vec3 uSpotLightPos;
+uniform vec3 uSpotLightDir; // direction the cone points
+uniform vec3 uSpotLightColor;
+uniform float uSpotLightIntensity;
+uniform float uSpotCosInner;
+uniform float uSpotCosOuter;
 
 out vec4 fragColor;
 
@@ -34,15 +45,18 @@ vec3 shadeLight(vec3 N, vec3 V, vec3 L, vec3 lightColor, float intensity, vec3 b
   vec3 specular = vec3(0.0);
   if (NdotL > 0.0) {
     vec3 H = normalize(L + V);
-    specular = lightColor * intensity * pow(max(dot(N, H), 0.0), uShininess);
+    specular = lightColor * intensity * uSpecularScale * pow(max(dot(N, H), 0.0), uShininess);
   }
   return diffuse + specular;
 }
 
 void main() {
-  vec3 baseColor = uHasTexture ? texture(uTexture, vTexCoord).rgb : uFallbackColor;
+  // blending between the model texture and the custom stripe texture
+  vec3 texA = uHasTexture ? texture(uTexture, vTexCoord).rgb : uFallbackColor;
+  vec3 texB = uHasTexture ? texture(uTextureAlt, vTexCoord).rgb : uFallbackColor;
+  vec3 baseColor = mix(texA, texB, clamp(uTextureBlend, 0.0, 1.0));
 
-  // level 0: just showing the texture color
+  // level 0 just showing the texture color
   if (!uUseLighting) {
     fragColor = vec4(baseColor, 1.0);
     return;
@@ -63,6 +77,15 @@ void main() {
   vec3 Lpoint = toPoint / max(dist, 0.0001);
   float atten = 1.0 / (1.0 + 0.15 * dist + 0.08 * dist * dist);
   color += shadeLight(N, V, Lpoint, uPointLightColor, uPointLightIntensity * atten, baseColor);
+
+  // spot light
+  vec3 toSpot = uSpotLightPos - vWorldPosition;
+  float spotDist = length(toSpot);
+  vec3 Lspot = toSpot / max(spotDist, 0.0001);
+  float cosAngle = dot(-Lspot, normalize(uSpotLightDir));
+  float cone = smoothstep(uSpotCosOuter, uSpotCosInner, cosAngle);
+  float spotAtten = 1.0 / (1.0 + 0.15 * spotDist + 0.08 * spotDist * spotDist);
+  color += shadeLight(N, V, Lspot, uSpotLightColor, uSpotLightIntensity * cone * spotAtten, baseColor);
 
   fragColor = vec4(color, 1.0);
 }

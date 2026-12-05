@@ -54,7 +54,8 @@
       gap: 6px;
       align-items: center;
     }
-    .tabs button {
+    .tabs button,
+    #panel button {
       background: #222228;
       color: #ddd;
       border: 1px solid #444;
@@ -63,7 +64,8 @@
       font: inherit;
       font-size: 13px;
     }
-    .tabs button:hover { background: #2c2c34; }
+    .tabs button:hover,
+    #panel button:hover { background: #2c2c34; }
     .tabs button.active {
       background: #3a4a5c;
       border-color: #7aa2c4;
@@ -88,8 +90,9 @@
       top: 12px;
       left: 12px;
       padding: 10px 12px;
-      min-width: 220px;
-      max-width: min(300px, 92vw);
+      width: min(300px, 92vw);
+      max-height: calc(100% - 24px);
+      overflow: auto;
       background: rgba(0, 0, 0, 0.6);
       border-radius: 6px;
     }
@@ -103,6 +106,25 @@
       font-size: 12px;
       color: #c8c4a8;
     }
+
+    /* small extras for the level 2 studio controls */
+    #studio[hidden] { display: none !important; }
+    #studio { margin-top: 8px; padding-top: 8px; border-top: 1px solid #444; }
+    #studio h3 { margin: 10px 0 6px; font-size: 13px; color: #9cf; font-weight: 600; }
+    #studio input[type="range"] { width: 100%; }
+    #studio input[type="color"] { width: 100%; height: 28px; }
+    #studio select, #studio input[type="number"] {
+      width: 100%;
+      margin-top: 2px;
+      background: #222;
+      color: #eee;
+      border: 1px solid #555;
+      padding: 3px 5px;
+    }
+    #studio .row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; }
+    #studio .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+    #studio .check { display: flex; align-items: center; gap: 6px; }
+    #panel button { margin-top: 4px; margin-bottom: 4px; }
 
     #error { position: absolute; inset: 0; margin: auto; width: min(560px, 90%); height: fit-content;
              padding: 16px; background: #5a1d1d; border: 1px solid #c44; border-radius: 6px;
@@ -119,11 +141,12 @@
     <p class="howto">
       <strong>How to use:</strong>
       Drag to orbit. Shift/right-drag to pan. Wheel to zoom. R or Reset view.
-      Use the model dropdown in the side panel.
+      Use the model dropdown in the side panel. Level 2 opens the lighting studio.
     </p>
     <div class="tabs" id="level-tabs" role="tablist" aria-label="Project levels">
       <button type="button" data-level="0" class="active">Level 0: Overview</button>
       <button type="button" data-level="1">Level 1: Light and Texture</button>
+      <button type="button" data-level="2">Level 2: Lighting Studio</button>
     </div>
   </header>
 
@@ -143,7 +166,100 @@
       <div class="hint">Drag: orbit. Shift/right-drag: pan. Wheel: zoom. R: reset.</div>
       <div id="level-note" class="level-note">
         Level 0: textured model viewer with orbit camera.
-        Level 1: Blinn-Phong lighting (ambient, directional, point) with a custom texture.
+      </div>
+
+      <!-- level 2 lighting studio controls -->
+      <div id="studio" hidden>
+        <h3>Material</h3>
+        <label>
+          Preset
+          <select id="mat-preset">
+            <option value="matte">Matte</option>
+            <option value="glossy" selected>Glossy</option>
+            <option value="metallic">Metallic</option>
+          </select>
+        </label>
+        <label>
+          Shininess <span id="shininess-val">48</span>
+          <input id="shininess" type="range" min="4" max="128" step="1" value="48">
+        </label>
+
+        <h3>Texture</h3>
+        <label>
+          Stripe palette
+          <select id="texture-palette">
+            <option value="fiery" selected>Fiery tiger</option>
+            <option value="neon">Neon purple tiger</option>
+            <option value="coffee">Coffee beige tiger</option>
+          </select>
+        </label>
+        <label>
+          Blend (original to stripes) <span id="blend-val">0.65</span>
+          <input id="texture-blend" type="range" min="0" max="1" step="0.01" value="0.65">
+        </label>
+        <div class="row-2">
+          <button id="tex-original" type="button">Original</button>
+          <button id="tex-custom" type="button">Full stripes</button>
+        </div>
+
+        <h3>Ambient</h3>
+        <label>
+          Intensity <span id="ambient-intensity-val">0.18</span>
+          <input id="ambient-intensity" type="range" min="0" max="0.5" step="0.01" value="0.18">
+        </label>
+        <label>
+          Color
+          <input id="ambient-color" type="color" value="#ffffff">
+        </label>
+
+        <h3>Directional</h3>
+        <label class="check"><input id="dir-enabled" type="checkbox" checked> Enabled</label>
+        <label>
+          Intensity <span id="dir-intensity-val">0.85</span>
+          <input id="dir-intensity" type="range" min="0" max="2" step="0.01" value="0.85">
+        </label>
+        <label>
+          Color
+          <input id="dir-color" type="color" value="#fff5e6">
+        </label>
+
+        <h3>Point light</h3>
+        <label class="check"><input id="point-enabled" type="checkbox" checked> Enabled</label>
+        <label>
+          Intensity <span id="point-intensity-val">1.10</span>
+          <input id="point-intensity" type="range" min="0" max="2" step="0.01" value="1.10">
+        </label>
+        <label>
+          Color
+          <input id="point-color" type="color" value="#8cc0ff">
+        </label>
+        <div class="row">
+          <label>X <input id="point-x" type="number" step="0.1" value="1.4"></label>
+          <label>Y <input id="point-y" type="number" step="0.1" value="1.1"></label>
+          <label>Z <input id="point-z" type="number" step="0.1" value="1.6"></label>
+        </div>
+
+        <h3>Spot light</h3>
+        <label class="check"><input id="spot-enabled" type="checkbox" checked> Enabled</label>
+        <label>
+          Intensity <span id="spot-intensity-val">1.20</span>
+          <input id="spot-intensity" type="range" min="0" max="2" step="0.01" value="1.20">
+        </label>
+        <label>
+          Color
+          <input id="spot-color" type="color" value="#ff9a4a">
+        </label>
+        <label>
+          Cone angle <span id="spot-angle-val">25</span>
+          <input id="spot-angle" type="range" min="8" max="45" step="1" value="25">
+        </label>
+        <div class="row">
+          <label>X <input id="spot-x" type="number" step="0.1" value="0.0"></label>
+          <label>Y <input id="spot-y" type="number" step="0.1" value="2.2"></label>
+          <label>Z <input id="spot-z" type="number" step="0.1" value="0.8"></label>
+        </div>
+
+        <button id="reset-studio" type="button">Reset studio defaults</button>
       </div>
       <div class="credits">
         Spot: Keenan Crane, public domain
@@ -152,8 +268,6 @@
         <a href="https://graphics.cs.utah.edu/courses/cs4600/fall2026/?prj=4" target="_blank" rel="noopener">CS 4600</a>
         (Cem Yuksel); Martin Newell's 1975 Utah teapot.
       </div>
-
-      <!-- TODO (UI controls): add inputs for your light settings here. -->
     </div>
 
     <div id="error" hidden></div>
