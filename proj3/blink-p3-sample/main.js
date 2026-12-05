@@ -22,8 +22,28 @@ const MODELS = {
   teapot: { obj: 'models/teapot.obj', texture: 'models/bricks.png' }
 };
 
-// Must match the layout(location = N) numbers in shaders/basic.vert.
-const ATTRIB = { position: 0, normal: 1, texCoord: 2 };
+// Must match the layout(location = N) numbers in shaders/basic.vert / effect.vert.
+const ATTRIB = { position: 0, normal: 1, texCoord: 2, barycentric: 3 };
+
+// uniforms shared by the lighting program
+const LIGHT_UNIFORM_NAMES = [
+  'uModel', 'uView', 'uProjection', 'uNormalMatrix',
+  'uTexture', 'uTextureAlt', 'uTextureBlend', 'uHasTexture', 'uFallbackColor', 'uTime',
+  'uUseLighting', 'uCameraPos',
+  'uAmbientColor', 'uAmbientIntensity',
+  'uDirLightDir', 'uDirLightColor', 'uDirLightIntensity',
+  'uPointLightPos', 'uPointLightColor', 'uPointLightIntensity',
+  'uShininess', 'uSpecularScale',
+  'uSpotLightPos', 'uSpotLightDir', 'uSpotLightColor', 'uSpotLightIntensity',
+  'uSpotCosInner', 'uSpotCosOuter',
+];
+
+// uniforms shared by every level 3 effect program
+const EFFECT_COMMON_UNIFORMS = [
+  'uModel', 'uView', 'uProjection', 'uNormalMatrix',
+  'uTexture', 'uHasTexture', 'uFallbackColor', 'uTime',
+  'uCameraPos', 'uDirLightDir', 'uDirLightColor', 'uDirLightIntensity', 'uAmbientIntensity',
+];
 
 const BACKGROUND_COLOR = [0.15, 0.15, 0.17, 1.0];
 const FALLBACK_COLOR = [1.0, 0.0, 1.0]; // magenta = "no texture coordinates"
@@ -72,19 +92,22 @@ const TEXTURE_PALETTES = {
 // State shared between the functions below
 // -----------------------------------------------------------------------------
 let gl;              // the WebGL2 context
-let program;         // the compiled shader program
-let uniforms;        // uniform locations, by name
+let program;         // lighting program for levels 0-2
+let uniforms;        // lighting uniform locations
 let camera;          // OrbitCamera from helpers.js
-let currentModel = null; // what render() draws: { vao, indexCount, texture, hasUVs, buffers }
+let currentModel = null; // what render() draws
 let latestLoadId = 0;    // see loadModel()
 let currentLevel = 0;    // active level tab
 let customTextures = {}; // fiery / neon / coffee textures
 let texturePalette = 'fiery';
+let effectName = 'facets'; // level 3 active effect
+let effectPrograms = {}; // { facets, wire, waves } to { program, uniforms }
 
 const LEVEL_NOTES = {
   0: 'Level 0: textured model viewer with orbit camera.',
   1: 'Level 1: Blinn-Phong lighting (ambient, directional, point) with a custom texture.',
   2: 'Level 2: studio controls for lights, material, and texture blend.',
+  3: 'Level 3: swap separate artistic fragment shaders (facets, wire, waves).',
 };
 
 // -----------------------------------------------------------------------------
@@ -102,23 +125,44 @@ async function main() {
   // Back-face culling stays OFF: the teapot has open edges (around the lid and
   // spout), and culling would make the inside of those openings disappear.
 
-  // Step 1: load both shader files *at the same time*, then wait for both.
-  // Promise.all resolves when every promise in the list has resolved.
-  const [vertexSource, fragmentSource] = await Promise.all([
+  // Step 1: load lighting shaders, then the three level 3 effect programs.
+  const [
+    vertexSource, fragmentSource,
+    effectVert, facetsFrag, wireFrag, wavesFrag,
+  ] = await Promise.all([
     loadText('shaders/basic.vert'),
     loadText('shaders/basic.frag'),
+    loadText('shaders/effect.vert'),
+    loadText('shaders/facets.frag'),
+    loadText('shaders/wire.frag'),
+    loadText('shaders/waves.frag'),
   ]);
   program = createProgram(gl, vertexSource, fragmentSource);
-  uniforms = getUniforms(gl, program, [
-    'uModel', 'uView', 'uProjection', 'uNormalMatrix',
-    'uTexture', 'uTextureAlt', 'uTextureBlend', 'uHasTexture', 'uFallbackColor', 'uTime',
-    'uUseLighting', 'uCameraPos',
-    'uAmbientColor', 'uAmbientIntensity',
-    'uDirLightDir', 'uDirLightColor', 'uDirLightIntensity',
-    'uPointLightPos', 'uPointLightColor', 'uPointLightIntensity',
-    'uShininess', 'uSpecularScale',
-    'uSpotLightPos', 'uSpotLightDir', 'uSpotLightColor', 'uSpotLightIntensity',
-    'uSpotCosInner', 'uSpotCosOuter',
+  uniforms = getUniforms(gl, program, LIGHT_UNIFORM_NAMES);
+
+  // each effect is its own compiled program; we swap with useProgram later
+  effectPrograms.facets = {
+    program: createProgram(gl, effectVert, facetsFrag),
+    uniforms: null,
+  };
+  effectPrograms.facets.uniforms = getUniforms(gl, effectPrograms.facets.program, [
+    ...EFFECT_COMMON_UNIFORMS, 'uColor0', 'uColor1', 'uColor2', 'uHardness', 'uIntensity',
+  ]);
+
+  effectPrograms.wire = {
+    program: createProgram(gl, effectVert, wireFrag),
+    uniforms: null,
+  };
+  effectPrograms.wire.uniforms = getUniforms(gl, effectPrograms.wire.program, [
+    ...EFFECT_COMMON_UNIFORMS, 'uEdgeWidth', 'uEdgeColor', 'uEdgeBright',
+  ]);
+
+  effectPrograms.waves = {
+    program: createProgram(gl, effectVert, wavesFrag),
+    uniforms: null,
+  };
+  effectPrograms.waves.uniforms = getUniforms(gl, effectPrograms.waves.program, [
+    ...EFFECT_COMMON_UNIFORMS, 'uWaveFreq', 'uWaveSpeed', 'uWaveIntensity', 'uWaveColorA', 'uWaveColorB',
   ]);
 
   // building the three stripe textures
@@ -141,6 +185,7 @@ async function main() {
 
   setupLevelTabs();
   setupStudioControls();
+  setupEffectControls();
 
   // Step 4: everything is ready, so start drawing.
   requestAnimationFrame(render);
@@ -156,11 +201,76 @@ function setupLevelTabs() {
       tabs.forEach((tab) => tab.classList.toggle('active', tab === button));
       const note = document.getElementById('level-note');
       if (note) note.textContent = LEVEL_NOTES[level] ?? '';
-      // lighting studio only on level 2
+      // studio on level 2, effects on level 3
       const studio = document.getElementById('studio');
+      const effects = document.getElementById('effects');
       if (studio) studio.hidden = level !== 2;
+      if (effects) effects.hidden = level !== 3;
     });
   });
+}
+
+function setupEffectControls() {
+  const select = document.getElementById('effect-select');
+  select.addEventListener('change', () => {
+    effectName = select.value;
+    showEffectParams(effectName);
+  });
+
+  const labeled = [
+    ['facet-hardness', 'facet-hardness-val'],
+    ['facet-intensity', 'facet-intensity-val'],
+    ['wire-width', 'wire-width-val'],
+    ['wire-bright', 'wire-bright-val'],
+    ['wave-freq', 'wave-freq-val'],
+    ['wave-speed', 'wave-speed-val'],
+    ['wave-intensity', 'wave-intensity-val'],
+  ];
+  for (const [id, labelId] of labeled) {
+    const el = document.getElementById(id);
+    const label = document.getElementById(labelId);
+    el.addEventListener('input', () => {
+      label.textContent = Number(el.value).toFixed(2);
+    });
+  }
+
+  document.getElementById('reset-effects').addEventListener('click', resetEffectDefaults);
+  showEffectParams(effectName);
+}
+
+function showEffectParams(name) {
+  document.getElementById('fx-facets').hidden = name !== 'facets';
+  document.getElementById('fx-wire').hidden = name !== 'wire';
+  document.getElementById('fx-waves').hidden = name !== 'waves';
+}
+
+function resetEffectDefaults() {
+  effectName = 'facets';
+  document.getElementById('effect-select').value = 'facets';
+  showEffectParams('facets');
+
+  document.getElementById('facet-c0').value = '#ff5a5a';
+  document.getElementById('facet-c1').value = '#5aff9a';
+  document.getElementById('facet-c2').value = '#5aa0ff';
+  document.getElementById('facet-hardness').value = '0.35';
+  document.getElementById('facet-hardness-val').textContent = '0.35';
+  document.getElementById('facet-intensity').value = '0.75';
+  document.getElementById('facet-intensity-val').textContent = '0.75';
+
+  document.getElementById('wire-color').value = '#66ffee';
+  document.getElementById('wire-width').value = '0.08';
+  document.getElementById('wire-width-val').textContent = '0.08';
+  document.getElementById('wire-bright').value = '1.60';
+  document.getElementById('wire-bright-val').textContent = '1.60';
+
+  document.getElementById('wave-ca').value = '#ff7a1a';
+  document.getElementById('wave-cb').value = '#1a7aff';
+  document.getElementById('wave-freq').value = '6.0';
+  document.getElementById('wave-freq-val').textContent = '6.00';
+  document.getElementById('wave-speed').value = '1.5';
+  document.getElementById('wave-speed-val').textContent = '1.50';
+  document.getElementById('wave-intensity').value = '0.70';
+  document.getElementById('wave-intensity-val').textContent = '0.70';
 }
 
 // level 2, reading controls from the page
@@ -384,12 +494,57 @@ function uploadModel(mesh, image) {
   ];
   gl.bindVertexArray(null);
 
+  // level 3 needs some unique corners per triangle so that the barycentric coords don't get smeared
+  const expanded = expandMeshWithBarycentrics(mesh);
+  const effectVao = gl.createVertexArray();
+  gl.bindVertexArray(effectVao);
+  const effectBuffers = [
+    createAttributeBuffer(gl, ATTRIB.position, expanded.positions, 3),
+    createAttributeBuffer(gl, ATTRIB.normal, expanded.normals, 3),
+    createAttributeBuffer(gl, ATTRIB.texCoord, expanded.uvs, 2),
+    createAttributeBuffer(gl, ATTRIB.barycentric, expanded.barycentrics, 3),
+  ];
+  gl.bindVertexArray(null);
+
   return {
     vao,
     buffers,
     indexCount: mesh.indices.length,
+    effectVao,
+    effectBuffers,
+    effectVertexCount: expanded.vertexCount,
     texture: createTexture(gl, image),
     hasUVs: mesh.hasUVs,
+  };
+}
+
+/** expanding indexed triangles into standalone vertices with barycentric coordinates */
+function expandMeshWithBarycentrics(mesh) {
+  const corners = [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ];
+  const positions = [];
+  const normals = [];
+  const uvs = [];
+  const barycentrics = [];
+
+  for (let i = 0; i < mesh.indices.length; i++) {
+    const id = mesh.indices[i];
+    const corner = corners[i % 3];
+    positions.push(mesh.positions[id * 3], mesh.positions[id * 3 + 1], mesh.positions[id * 3 + 2]);
+    normals.push(mesh.normals[id * 3], mesh.normals[id * 3 + 1], mesh.normals[id * 3 + 2]);
+    uvs.push(mesh.uvs[id * 2], mesh.uvs[id * 2 + 1]);
+    barycentrics.push(corner[0], corner[1], corner[2]);
+  }
+
+  return {
+    positions: new Float32Array(positions),
+    normals: new Float32Array(normals),
+    uvs: new Float32Array(uvs),
+    barycentrics: new Float32Array(barycentrics),
+    vertexCount: mesh.indices.length,
   };
 }
 
@@ -397,6 +552,8 @@ function uploadModel(mesh, image) {
 function deleteModel(model) {
   gl.deleteVertexArray(model.vao);
   model.buffers.forEach((buffer) => gl.deleteBuffer(buffer));
+  if (model.effectVao) gl.deleteVertexArray(model.effectVao);
+  if (model.effectBuffers) model.effectBuffers.forEach((buffer) => gl.deleteBuffer(buffer));
   gl.deleteTexture(model.texture);
 }
 
@@ -430,6 +587,54 @@ function sendLights(L) {
   gl.uniform1f(uniforms.uSpotCosOuter, Math.cos(angle));
 }
 
+function sendEffectCommon(u, model, view, projection, normalMatrix, timeSec) {
+  gl.uniformMatrix4fv(u.uModel, false, model);
+  gl.uniformMatrix4fv(u.uView, false, view);
+  gl.uniformMatrix4fv(u.uProjection, false, projection);
+  gl.uniformMatrix3fv(u.uNormalMatrix, false, normalMatrix);
+  gl.uniform1f(u.uTime, timeSec);
+  gl.uniform3fv(u.uCameraPos, camera.getPosition());
+  gl.uniform3fv(u.uDirLightDir, LEVEL1_LIGHTS.dirDir);
+  gl.uniform3fv(u.uDirLightColor, LEVEL1_LIGHTS.dirColor);
+  gl.uniform1f(u.uDirLightIntensity, LEVEL1_LIGHTS.dirIntensity);
+  gl.uniform1f(u.uAmbientIntensity, LEVEL1_LIGHTS.ambientIntensity);
+
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, currentModel.texture);
+  gl.uniform1i(u.uTexture, 0);
+  gl.uniform1i(u.uHasTexture, currentModel.hasUVs ? 1 : 0);
+  gl.uniform3fv(u.uFallbackColor, FALLBACK_COLOR);
+}
+
+function renderEffect(modelMat, view, projection, normalMatrix, timeSec) {
+  const effect = effectPrograms[effectName] || effectPrograms.facets;
+  const u = effect.uniforms;
+  gl.useProgram(effect.program);
+  sendEffectCommon(u, modelMat, view, projection, normalMatrix, timeSec);
+
+  if (effectName === 'wire') {
+    gl.uniform3fv(u.uEdgeColor, hexToRgb(document.getElementById('wire-color').value));
+    gl.uniform1f(u.uEdgeWidth, Number(document.getElementById('wire-width').value));
+    gl.uniform1f(u.uEdgeBright, Number(document.getElementById('wire-bright').value));
+  } else if (effectName === 'waves') {
+    gl.uniform3fv(u.uWaveColorA, hexToRgb(document.getElementById('wave-ca').value));
+    gl.uniform3fv(u.uWaveColorB, hexToRgb(document.getElementById('wave-cb').value));
+    gl.uniform1f(u.uWaveFreq, Number(document.getElementById('wave-freq').value));
+    gl.uniform1f(u.uWaveSpeed, Number(document.getElementById('wave-speed').value));
+    gl.uniform1f(u.uWaveIntensity, Number(document.getElementById('wave-intensity').value));
+  } else {
+    gl.uniform3fv(u.uColor0, hexToRgb(document.getElementById('facet-c0').value));
+    gl.uniform3fv(u.uColor1, hexToRgb(document.getElementById('facet-c1').value));
+    gl.uniform3fv(u.uColor2, hexToRgb(document.getElementById('facet-c2').value));
+    gl.uniform1f(u.uHardness, Number(document.getElementById('facet-hardness').value));
+    gl.uniform1f(u.uIntensity, Number(document.getElementById('facet-intensity').value));
+  }
+
+  gl.bindVertexArray(currentModel.effectVao);
+  gl.drawArrays(gl.TRIANGLES, 0, currentModel.effectVertexCount);
+  gl.bindVertexArray(null);
+}
+
 // The browser calls render() once per screen refresh (usually 60 times a
 // second) and passes the time in milliseconds since the page loaded.
 function render(timeMs) {
@@ -452,13 +657,21 @@ function render(timeMs) {
   // Normals need the inverse transpose of the model matrix so they stay
   // perpendicular to the surface under non-uniform scaling.
   const normalMatrix = mat3.normalFromMat4(mat3.create(), model);
+  const timeSec = (timeMs / 1000) % TIME_WRAP_SECONDS;
+
+  // level 3: switching to a separate artistic program
+  if (currentLevel === 3) {
+    renderEffect(model, view, projection, normalMatrix, timeSec);
+    requestAnimationFrame(render);
+    return;
+  }
 
   gl.useProgram(program);
   gl.uniformMatrix4fv(uniforms.uModel, false, model);
   gl.uniformMatrix4fv(uniforms.uView, false, view);
   gl.uniformMatrix4fv(uniforms.uProjection, false, projection);
   gl.uniformMatrix3fv(uniforms.uNormalMatrix, false, normalMatrix);
-  gl.uniform1f(uniforms.uTime, (timeMs / 1000) % TIME_WRAP_SECONDS);
+  gl.uniform1f(uniforms.uTime, timeSec);
 
   // always binding both textures; blend chooses how much of each we see
   gl.activeTexture(gl.TEXTURE0);

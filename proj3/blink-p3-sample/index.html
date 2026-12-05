@@ -107,13 +107,14 @@
       color: #c8c4a8;
     }
 
-    /* small extras for the level 2 studio controls */
-    #studio[hidden] { display: none !important; }
-    #studio { margin-top: 8px; padding-top: 8px; border-top: 1px solid #444; }
-    #studio h3 { margin: 10px 0 6px; font-size: 13px; color: #9cf; font-weight: 600; }
-    #studio input[type="range"] { width: 100%; }
-    #studio input[type="color"] { width: 100%; height: 28px; }
-    #studio select, #studio input[type="number"] {
+    /* small extras for level 2 / level 3 controls */
+    #studio[hidden], #effects[hidden] { display: none !important; }
+    #studio, #effects { margin-top: 8px; padding-top: 8px; border-top: 1px solid #444; }
+    #studio h3, #effects h3 { margin: 10px 0 6px; font-size: 13px; color: #9cf; font-weight: 600; }
+    #studio input[type="range"], #effects input[type="range"] { width: 100%; }
+    #studio input[type="color"], #effects input[type="color"] { width: 100%; height: 28px; }
+    #studio select, #studio input[type="number"],
+    #effects select {
       width: 100%;
       margin-top: 2px;
       background: #222;
@@ -124,6 +125,7 @@
     #studio .row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; }
     #studio .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
     #studio .check { display: flex; align-items: center; gap: 6px; }
+    #effects .fx-params[hidden] { display: none !important; }
     #panel button { margin-top: 4px; margin-bottom: 4px; }
 
     #error { position: absolute; inset: 0; margin: auto; width: min(560px, 90%); height: fit-content;
@@ -141,12 +143,13 @@
     <p class="howto">
       <strong>How to use:</strong>
       Drag to orbit. Shift/right-drag to pan. Wheel to zoom. R or Reset view.
-      Use the model dropdown in the side panel. Level 2 opens the lighting studio.
+      Use the model dropdown in the side panel. Level 2 is the lighting studio. Level 3 swaps artistic shaders.
     </p>
     <div class="tabs" id="level-tabs" role="tablist" aria-label="Project levels">
       <button type="button" data-level="0" class="active">Level 0: Overview</button>
       <button type="button" data-level="1">Level 1: Light and Texture</button>
       <button type="button" data-level="2">Level 2: Lighting Studio</button>
+      <button type="button" data-level="3">Level 3: Cool Shader Effects</button>
     </div>
   </header>
 
@@ -261,6 +264,65 @@
 
         <button id="reset-studio" type="button">Reset studio defaults</button>
       </div>
+
+      <!-- level 3 artistic shader effects -->
+      <div id="effects" hidden>
+        <h3>Effect shader</h3>
+        <label>
+          Program
+          <select id="effect-select">
+            <option value="facets" selected>Chromatic facets (barycentric)</option>
+            <option value="wire">Neon wireframe (bary edge)</option>
+            <option value="waves">Energy waves (time bands)</option>
+          </select>
+        </label>
+
+        <div id="fx-facets" class="fx-params">
+          <label>Color A <input id="facet-c0" type="color" value="#ff5a5a"></label>
+          <label>Color B <input id="facet-c1" type="color" value="#5aff9a"></label>
+          <label>Color C <input id="facet-c2" type="color" value="#5aa0ff"></label>
+          <label>
+            Interpolation (linear to nearest) <span id="facet-hardness-val">0.35</span>
+            <input id="facet-hardness" type="range" min="0" max="1" step="0.01" value="0.35">
+          </label>
+          <label>
+            Intensity <span id="facet-intensity-val">0.75</span>
+            <input id="facet-intensity" type="range" min="0" max="1" step="0.01" value="0.75">
+          </label>
+        </div>
+
+        <div id="fx-wire" class="fx-params" hidden>
+          <label>Edge color <input id="wire-color" type="color" value="#66ffee"></label>
+          <label>
+            Edge width <span id="wire-width-val">0.08</span>
+            <input id="wire-width" type="range" min="0.01" max="0.25" step="0.01" value="0.08">
+          </label>
+          <label>
+            Brightness <span id="wire-bright-val">1.60</span>
+            <input id="wire-bright" type="range" min="0.5" max="3" step="0.05" value="1.60">
+          </label>
+        </div>
+
+        <div id="fx-waves" class="fx-params" hidden>
+          <label>Color A <input id="wave-ca" type="color" value="#ff7a1a"></label>
+          <label>Color B <input id="wave-cb" type="color" value="#1a7aff"></label>
+          <label>
+            Frequency <span id="wave-freq-val">6.0</span>
+            <input id="wave-freq" type="range" min="1" max="16" step="0.1" value="6.0">
+          </label>
+          <label>
+            Speed <span id="wave-speed-val">1.5</span>
+            <input id="wave-speed" type="range" min="0" max="5" step="0.1" value="1.5">
+          </label>
+          <label>
+            Intensity <span id="wave-intensity-val">0.70</span>
+            <input id="wave-intensity" type="range" min="0" max="1" step="0.01" value="0.70">
+          </label>
+        </div>
+
+        <button id="reset-effects" type="button">Reset effect defaults</button>
+      </div>
+
       <div class="credits">
         Spot: Keenan Crane, public domain
         (<a href="https://www.cs.cmu.edu/~kmcrane/Projects/ModelRepository/" target="_blank" rel="noopener">model repository</a>).<br>
