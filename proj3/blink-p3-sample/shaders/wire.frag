@@ -1,4 +1,5 @@
 #version 300 es
+// wire.frag - level 3 effect: neon edges from barycentric proximity.
 precision highp float;
 
 in vec2 vTexCoord;
@@ -10,6 +11,7 @@ uniform sampler2D uTexture;
 uniform bool uHasTexture;
 uniform vec3 uFallbackColor;
 uniform vec3 uDirLightDir;
+uniform vec3 uDirLightColor;
 uniform float uDirLightIntensity;
 uniform float uAmbientIntensity;
 
@@ -28,7 +30,8 @@ void main() {
 
   vec3 N = normalize(vWorldNormal);
   float diff = max(dot(N, normalize(uDirLightDir)), 0.0);
-  vec3 interior = tex * (uAmbientIntensity + uDirLightIntensity * diff) * 0.55;
+  vec3 interior = tex * uAmbientIntensity
+    + tex * uDirLightColor * uDirLightIntensity * diff * 0.55;
   vec3 color = mix(interior, uEdgeColor * uEdgeBright, edge);
 
   fragColor = vec4(color, 1.0);

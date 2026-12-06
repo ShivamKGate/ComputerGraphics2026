@@ -39,11 +39,12 @@ void main() {
   vec3 facet = mix(smoothColor, discreteColor, clamp(uHardness, 0.0, 1.0));
   vec3 baseColor = mix(tex, facet, clamp(uIntensity, 0.0, 1.0));
 
-  // light bit of lighting so the shape still reads
+  // colored directional light so level 4 can swing light color around
   vec3 N = normalize(vWorldNormal);
   vec3 L = normalize(uDirLightDir);
   float diff = max(dot(N, L), 0.0);
-  vec3 color = baseColor * (uAmbientIntensity + uDirLightIntensity * diff);
+  vec3 color = baseColor * uAmbientIntensity
+    + baseColor * uDirLightColor * uDirLightIntensity * diff;
 
   fragColor = vec4(color, 1.0);
 }

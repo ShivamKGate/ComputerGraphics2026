@@ -108,9 +108,9 @@
     }
 
     /* small extras for level 2 / level 3 controls */
-    #studio[hidden], #effects[hidden] { display: none !important; }
-    #studio, #effects { margin-top: 8px; padding-top: 8px; border-top: 1px solid #444; }
-    #studio h3, #effects h3 { margin: 10px 0 6px; font-size: 13px; color: #9cf; font-weight: 600; }
+    #studio[hidden], #effects[hidden], #show[hidden] { display: none !important; }
+    #studio, #effects, #show { margin-top: 8px; padding-top: 8px; border-top: 1px solid #444; }
+    #studio h3, #effects h3, #show h3 { margin: 10px 0 6px; font-size: 13px; color: #9cf; font-weight: 600; }
     #studio input[type="range"], #effects input[type="range"] { width: 100%; }
     #studio input[type="color"], #effects input[type="color"] { width: 100%; height: 28px; }
     #studio select, #studio input[type="number"],
@@ -123,7 +123,7 @@
       padding: 3px 5px;
     }
     #studio .row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; }
-    #studio .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+    #studio .row-2, #show .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
     #studio .check { display: flex; align-items: center; gap: 6px; }
     #effects .fx-params[hidden] { display: none !important; }
     #panel button { margin-top: 4px; margin-bottom: 4px; }
@@ -131,6 +131,60 @@
     #error { position: absolute; inset: 0; margin: auto; width: min(560px, 90%); height: fit-content;
              padding: 16px; background: #5a1d1d; border: 1px solid #c44; border-radius: 6px;
              white-space: pre-wrap; font-family: ui-monospace, monospace; }
+
+    /* level 4 show overlay */
+    #show-overlay[hidden] { display: none !important; }
+    #show-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      padding: 18px 22px 16px;
+      background: linear-gradient(0deg, rgba(0,0,0,0.5) 0%, transparent 26%);
+    }
+    #show-overlay .phase-title {
+      position: absolute;
+      left: 50%;
+      top: 14px;
+      transform: translateX(-50%);
+      margin: 0;
+      font-size: clamp(28px, 5vw, 52px);
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: #fff;
+      text-align: center;
+      text-shadow: 0 0 24px rgba(125, 211, 252, 0.45);
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    #show-overlay .phase-title.kick {
+      transform: translateX(-50%) scale(1.04);
+      text-shadow: 0 0 36px rgba(255, 120, 200, 0.7);
+    }
+    #show-overlay .bottom {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    #show-overlay .progress {
+      width: 100%;
+      height: 4px;
+      background: rgba(255,255,255,0.15);
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    #show-overlay .progress > span {
+      display: block;
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #5eead4, #7dd3fc, #f0abfc);
+    }
+    #show-overlay .meta-line {
+      font-size: 12px;
+      color: rgba(230,240,255,0.75);
+    }
   </style>
 </head>
 <body>
@@ -143,13 +197,14 @@
     <p class="howto">
       <strong>How to use:</strong>
       Drag to orbit. Shift/right-drag to pan. Wheel to zoom. R or Reset view.
-      Use the model dropdown in the side panel. Level 2 is the lighting studio. Level 3 swaps artistic shaders.
+      Use the model dropdown in the side panel. Level 2 is the lighting studio. Level 3 swaps artistic shaders. Level 4 is the full PRISM concert!! (Space = play/pause).
     </p>
     <div class="tabs" id="level-tabs" role="tablist" aria-label="Project levels">
       <button type="button" data-level="0" class="active">Level 0: Overview</button>
       <button type="button" data-level="1">Level 1: Light and Texture</button>
       <button type="button" data-level="2">Level 2: Lighting Studio</button>
       <button type="button" data-level="3">Level 3: Cool Shader Effects</button>
+      <button type="button" data-level="4">Level 4: PRISM Light Show</button>
     </div>
   </header>
 
@@ -323,12 +378,37 @@
         <button id="reset-effects" type="button">Reset effect defaults</button>
       </div>
 
+      <!-- level 4 light show -->
+      <div id="show" hidden>
+        <h3>PRISM light show</h3>
+        <div class="row-2">
+          <button id="show-play" type="button">Play / Pause</button>
+          <button id="show-restart" type="button">Restart</button>
+        </div>
+        <button id="show-mute" type="button">Sound: On</button>
+        <div id="show-phase" class="level-note">Phase: Awakening</div>
+        <div id="show-time" class="hint">0.0 / 48.0 s</div>
+        <div class="hint">
+          Full chromatic concert on Spot: orbiting lights, texture shifts,
+          shader acts, beat-synced pulses + sound.
+          Space = play/pause. Mouse nudges the point light. Click = flash.
+        </div>
+      </div>
+
       <div class="credits">
         Spot: Keenan Crane, public domain
         (<a href="https://www.cs.cmu.edu/~kmcrane/Projects/ModelRepository/" target="_blank" rel="noopener">model repository</a>).<br>
         Teapot and bricks: Univ. of Utah
         <a href="https://graphics.cs.utah.edu/courses/cs4600/fall2026/?prj=4" target="_blank" rel="noopener">CS 4600</a>
         (Cem Yuksel); Martin Newell's 1975 Utah teapot.
+      </div>
+    </div>
+
+    <div id="show-overlay" hidden>
+      <div id="overlay-phase" class="phase-title">AWAKENING</div>
+      <div class="bottom">
+        <div class="progress"><span id="overlay-progress"></span></div>
+        <div id="overlay-meta" class="meta-line">0.0s · lights + texture rising</div>
       </div>
     </div>
 

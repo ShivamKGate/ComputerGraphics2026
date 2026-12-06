@@ -12,6 +12,7 @@ uniform bool uHasTexture;
 uniform vec3 uFallbackColor;
 uniform float uTime;
 uniform vec3 uDirLightDir;
+uniform vec3 uDirLightColor;
 uniform float uDirLightIntensity;
 uniform float uAmbientIntensity;
 
@@ -36,7 +37,8 @@ void main() {
 
   vec3 N = normalize(vWorldNormal);
   float diff = max(dot(N, normalize(uDirLightDir)), 0.0);
-  vec3 color = baseColor * (uAmbientIntensity + uDirLightIntensity * diff);
+  vec3 color = baseColor * uAmbientIntensity
+    + baseColor * uDirLightColor * uDirLightIntensity * diff;
 
   fragColor = vec4(color, 1.0);
 }

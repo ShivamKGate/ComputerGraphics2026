@@ -103,11 +103,24 @@ let texturePalette = 'fiery';
 let effectName = 'facets'; // level 3 active effect
 let effectPrograms = {}; // { facets, wire, waves } to { program, uniforms }
 
+// level 4 chromatic light show
+const SHOW_LENGTH = 48;
+let showPlaying = false;
+let showElapsed = 0;
+let showLastMs = null;
+let showPulse = 0; // decaying after a click
+let showMouse = [0, 0]; // canvas-normalized
+let showLastPhaseName = '';
+let showAudio = null; // lazy Web Audio graph
+let showMuted = false;
+let showBeatGate = 0; // preventing double kicking
+
 const LEVEL_NOTES = {
   0: 'Level 0: textured model viewer with orbit camera.',
   1: 'Level 1: Blinn-Phong lighting (ambient, directional, point) with a custom texture.',
   2: 'Level 2: studio controls for lights, material, and texture blend.',
   3: 'Level 3: swap separate artistic fragment shaders (facets, wire, waves).',
+  4: 'Level 4: PRISM concert mode. Timed lights, textures, shader acts, with a cool beat and sound.',
 };
 
 // -----------------------------------------------------------------------------
@@ -186,6 +199,7 @@ async function main() {
   setupLevelTabs();
   setupStudioControls();
   setupEffectControls();
+  setupShowControls();
 
   // Step 4: everything is ready, so start drawing.
   requestAnimationFrame(render);
@@ -201,13 +215,222 @@ function setupLevelTabs() {
       tabs.forEach((tab) => tab.classList.toggle('active', tab === button));
       const note = document.getElementById('level-note');
       if (note) note.textContent = LEVEL_NOTES[level] ?? '';
-      // studio on level 2, effects on level 3
+      // studio on 2, effects on 3, show on 4!!
       const studio = document.getElementById('studio');
       const effects = document.getElementById('effects');
+      const show = document.getElementById('show');
+      const overlay = document.getElementById('show-overlay');
       if (studio) studio.hidden = level !== 2;
       if (effects) effects.hidden = level !== 3;
+      if (show) show.hidden = level !== 4;
+      if (overlay) overlay.hidden = level !== 4;
+      if (level === 4) restartShow(true);
+      else showPlaying = false;
     });
   });
+}
+
+function setupShowControls() {
+  document.getElementById('show-play').addEventListener('click', () => {
+    showPlaying = !showPlaying;
+    showLastMs = null;
+    if (showPlaying) ensureShowAudio();
+  });
+  document.getElementById('show-restart').addEventListener('click', () => restartShow(true));
+  document.getElementById('show-mute').addEventListener('click', () => {
+    showMuted = !showMuted;
+    document.getElementById('show-mute').textContent = showMuted ? 'Sound: Off' : 'Sound: On';
+    if (showAudio) showAudio.master.gain.value = showMuted ? 0 : 0.22;
+  });
+
+  const canvas = document.getElementById('canvas');
+  canvas.addEventListener('mousemove', (e) => {
+    if (currentLevel !== 4) return;
+    const rect = canvas.getBoundingClientRect();
+    showMouse[0] = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    showMouse[1] = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
+  });
+  canvas.addEventListener('click', () => {
+    if (currentLevel !== 4) return;
+    showPulse = 1.0;
+    playShowClick();
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (currentLevel !== 4) return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      showPlaying = !showPlaying;
+      showLastMs = null;
+      if (showPlaying) ensureShowAudio();
+    }
+  });
+}
+
+function restartShow(autoPlay) {
+  showElapsed = 0;
+  showLastMs = null;
+  showPulse = 0;
+  showLastPhaseName = '';
+  showBeatGate = 0;
+  showPlaying = !!autoPlay;
+  if (autoPlay) ensureShowAudio();
+  updateShowHud('Awakening', 'lights + texture rising');
+  const overlay = document.getElementById('show-overlay');
+  if (overlay) overlay.hidden = false;
+}
+
+function updateShowHud(phaseName, blurb) {
+  const phaseEl = document.getElementById('show-phase');
+  const timeEl = document.getElementById('show-time');
+  if (phaseEl) phaseEl.textContent = `Act: ${phaseName}`;
+  if (timeEl) timeEl.textContent = `${showElapsed.toFixed(1)} / ${SHOW_LENGTH.toFixed(1)} s`;
+
+  const title = document.getElementById('overlay-phase');
+  const meta = document.getElementById('overlay-meta');
+  const bar = document.getElementById('overlay-progress');
+  if (title) title.textContent = phaseName.toUpperCase();
+  if (meta) meta.textContent = `${showElapsed.toFixed(1)}s · ${blurb || ''}`;
+  if (bar) bar.style.width = `${(100 * showElapsed) / SHOW_LENGTH}%`;
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function clamp01(t) {
+  return Math.max(0, Math.min(1, t));
+}
+
+function rainbow(t) {
+  // taking a prism-ish RGB cycle
+  const a = t * Math.PI * 2;
+  return [
+    0.55 + 0.45 * Math.sin(a),
+    0.55 + 0.45 * Math.sin(a + 2.094),
+    0.55 + 0.45 * Math.sin(a + 4.189),
+  ];
+}
+
+/** mapping show time into a phase + local 0 to1 progress */
+function getShowPhase(t) {
+  if (t < 8) return { name: 'Awakening', mode: 'lit', local: t / 8, blurb: 'directional + point + spot waking up' };
+  if (t < 16) return { name: 'Chromatic', mode: 'facets', local: (t - 8) / 8, blurb: 'barycentric facet colors' };
+  if (t < 24) return { name: 'Fracture', mode: 'wire', local: (t - 16) / 8, blurb: 'neon triangle edges' };
+  if (t < 32) return { name: 'Energy', mode: 'waves', local: (t - 24) / 8, blurb: 'traveling light bands' };
+  if (t < 40) return { name: 'Prism Burst', mode: 'prism', local: (t - 32) / 8, blurb: 'rainbow lights + texture party' };
+  return { name: 'Finale', mode: 'finale', local: (t - 40) / 8, blurb: 'shader montage then blackout' };
+}
+
+// level 4 show audio beat
+function ensureShowAudio() {
+  if (showAudio) {
+    if (showAudio.ctx.state === 'suspended') showAudio.ctx.resume();
+    return showAudio;
+  }
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const master = ctx.createGain();
+  master.gain.value = showMuted ? 0 : 0.22;
+  master.connect(ctx.destination);
+
+  // soft evolving pad
+  const padGain = ctx.createGain();
+  padGain.gain.value = 0.08;
+  padGain.connect(master);
+  const padA = ctx.createOscillator();
+  const padB = ctx.createOscillator();
+  padA.type = 'sine';
+  padB.type = 'sine';
+  padA.frequency.value = 110;
+  padB.frequency.value = 164.5;
+  padA.connect(padGain);
+  padB.connect(padGain);
+  padA.start();
+  padB.start();
+
+  showAudio = { ctx, master, padA, padB, padGain };
+  return showAudio;
+}
+
+function playShowKick() {
+  if (showMuted) return;
+  const a = ensureShowAudio();
+  const t0 = a.ctx.currentTime;
+  const osc = a.ctx.createOscillator();
+  const g = a.ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(90, t0);
+  osc.frequency.exponentialRampToValueAtTime(42, t0 + 0.18);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(0.55, t0 + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.2);
+  osc.connect(g);
+  g.connect(a.master);
+  osc.start(t0);
+  osc.stop(t0 + 0.22);
+}
+
+function playShowClick() {
+  if (showMuted) return;
+  const a = ensureShowAudio();
+  const t0 = a.ctx.currentTime;
+  const osc = a.ctx.createOscillator();
+  const g = a.ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.value = 520;
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(0.3, t0 + 0.005);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.12);
+  osc.connect(g);
+  g.connect(a.master);
+  osc.start(t0);
+  osc.stop(t0 + 0.14);
+}
+
+function playPhaseSting() {
+  if (showMuted) return;
+  const a = ensureShowAudio();
+  const t0 = a.ctx.currentTime;
+  [330, 415, 523].forEach((freq, i) => {
+    const osc = a.ctx.createOscillator();
+    const g = a.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.18, t0 + 0.02 + i * 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35);
+    osc.connect(g);
+    g.connect(a.master);
+    osc.start(t0);
+    osc.stop(t0 + 0.4);
+  });
+}
+
+function tickShowAudio(phaseName, beatKick) {
+  if (!showPlaying) return;
+  const a = ensureShowAudio();
+  // pad drones shift a little per act
+  const padMap = {
+    Awakening: [98, 147],
+    Chromatic: [130.8, 196],
+    Fracture: [110, 164.5],
+    Energy: [123.5, 185],
+    'Prism Burst': [146.8, 220],
+    Finale: [164.8, 246.9],
+  };
+  const freqs = padMap[phaseName] || [110, 165];
+  a.padA.frequency.setTargetAtTime(freqs[0], a.ctx.currentTime, 0.4);
+  a.padB.frequency.setTargetAtTime(freqs[1], a.ctx.currentTime, 0.4);
+
+  if (beatKick > 0.92 && showElapsed - showBeatGate > 0.22) {
+    showBeatGate = showElapsed;
+    playShowKick();
+    const title = document.getElementById('overlay-phase');
+    if (title) {
+      title.classList.add('kick');
+      setTimeout(() => title.classList.remove('kick'), 120);
+    }
+  }
 }
 
 function setupEffectControls() {
@@ -606,33 +829,276 @@ function sendEffectCommon(u, model, view, projection, normalMatrix, timeSec) {
   gl.uniform3fv(u.uFallbackColor, FALLBACK_COLOR);
 }
 
-function renderEffect(modelMat, view, projection, normalMatrix, timeSec) {
-  const effect = effectPrograms[effectName] || effectPrograms.facets;
+/** drawing one level-3-style effect, overrides lets level 4 drive params without the UI */
+function renderEffect(modelMat, view, projection, normalMatrix, timeSec, overrides = null) {
+  const name = (overrides && overrides.name) || effectName;
+  const effect = effectPrograms[name] || effectPrograms.facets;
   const u = effect.uniforms;
   gl.useProgram(effect.program);
   sendEffectCommon(u, modelMat, view, projection, normalMatrix, timeSec);
 
-  if (effectName === 'wire') {
-    gl.uniform3fv(u.uEdgeColor, hexToRgb(document.getElementById('wire-color').value));
-    gl.uniform1f(u.uEdgeWidth, Number(document.getElementById('wire-width').value));
-    gl.uniform1f(u.uEdgeBright, Number(document.getElementById('wire-bright').value));
-  } else if (effectName === 'waves') {
-    gl.uniform3fv(u.uWaveColorA, hexToRgb(document.getElementById('wave-ca').value));
-    gl.uniform3fv(u.uWaveColorB, hexToRgb(document.getElementById('wave-cb').value));
-    gl.uniform1f(u.uWaveFreq, Number(document.getElementById('wave-freq').value));
-    gl.uniform1f(u.uWaveSpeed, Number(document.getElementById('wave-speed').value));
-    gl.uniform1f(u.uWaveIntensity, Number(document.getElementById('wave-intensity').value));
+  // optional show-driven light tweaks?
+  if (overrides) {
+    if (overrides.dirIntensity != null) gl.uniform1f(u.uDirLightIntensity, overrides.dirIntensity);
+    if (overrides.ambientIntensity != null) gl.uniform1f(u.uAmbientIntensity, overrides.ambientIntensity);
+    if (overrides.dirDir) gl.uniform3fv(u.uDirLightDir, overrides.dirDir);
+    if (overrides.dirColor) gl.uniform3fv(u.uDirLightColor, overrides.dirColor);
+  }
+
+  if (name === 'wire') {
+    const width = overrides?.edgeWidth ?? Number(document.getElementById('wire-width').value);
+    const bright = overrides?.edgeBright ?? Number(document.getElementById('wire-bright').value);
+    const color = overrides?.edgeColor ?? hexToRgb(document.getElementById('wire-color').value);
+    gl.uniform3fv(u.uEdgeColor, color);
+    gl.uniform1f(u.uEdgeWidth, width);
+    gl.uniform1f(u.uEdgeBright, bright);
+  } else if (name === 'waves') {
+    gl.uniform3fv(u.uWaveColorA, overrides?.waveColorA ?? hexToRgb(document.getElementById('wave-ca').value));
+    gl.uniform3fv(u.uWaveColorB, overrides?.waveColorB ?? hexToRgb(document.getElementById('wave-cb').value));
+    gl.uniform1f(u.uWaveFreq, overrides?.waveFreq ?? Number(document.getElementById('wave-freq').value));
+    gl.uniform1f(u.uWaveSpeed, overrides?.waveSpeed ?? Number(document.getElementById('wave-speed').value));
+    gl.uniform1f(u.uWaveIntensity, overrides?.waveIntensity ?? Number(document.getElementById('wave-intensity').value));
   } else {
-    gl.uniform3fv(u.uColor0, hexToRgb(document.getElementById('facet-c0').value));
-    gl.uniform3fv(u.uColor1, hexToRgb(document.getElementById('facet-c1').value));
-    gl.uniform3fv(u.uColor2, hexToRgb(document.getElementById('facet-c2').value));
-    gl.uniform1f(u.uHardness, Number(document.getElementById('facet-hardness').value));
-    gl.uniform1f(u.uIntensity, Number(document.getElementById('facet-intensity').value));
+    gl.uniform3fv(u.uColor0, overrides?.color0 ?? hexToRgb(document.getElementById('facet-c0').value));
+    gl.uniform3fv(u.uColor1, overrides?.color1 ?? hexToRgb(document.getElementById('facet-c1').value));
+    gl.uniform3fv(u.uColor2, overrides?.color2 ?? hexToRgb(document.getElementById('facet-c2').value));
+    gl.uniform1f(u.uHardness, overrides?.hardness ?? Number(document.getElementById('facet-hardness').value));
+    gl.uniform1f(u.uIntensity, overrides?.intensity ?? Number(document.getElementById('facet-intensity').value));
   }
 
   gl.bindVertexArray(currentModel.effectVao);
   gl.drawArrays(gl.TRIANGLES, 0, currentModel.effectVertexCount);
   gl.bindVertexArray(null);
+}
+
+function renderLitShowFrame(modelMat, view, projection, normalMatrix, timeSec, lights) {
+  gl.useProgram(program);
+  gl.uniformMatrix4fv(uniforms.uModel, false, modelMat);
+  gl.uniformMatrix4fv(uniforms.uView, false, view);
+  gl.uniformMatrix4fv(uniforms.uProjection, false, projection);
+  gl.uniformMatrix3fv(uniforms.uNormalMatrix, false, normalMatrix);
+  gl.uniform1f(uniforms.uTime, timeSec);
+
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, currentModel.texture);
+  gl.uniform1i(uniforms.uTexture, 0);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, customTextures[lights.palette || 'fiery']);
+  gl.uniform1i(uniforms.uTextureAlt, 1);
+  gl.uniform1i(uniforms.uHasTexture, currentModel.hasUVs ? 1 : 0);
+  gl.uniform3fv(uniforms.uFallbackColor, FALLBACK_COLOR);
+  gl.uniform1i(uniforms.uUseLighting, 1);
+  sendLights(lights);
+
+  gl.bindVertexArray(currentModel.vao);
+  gl.drawElements(gl.TRIANGLES, currentModel.indexCount, gl.UNSIGNED_INT, 0);
+  gl.bindVertexArray(null);
+}
+
+function orbitDir(timeSec, speed = 1.2) {
+  return [
+    Math.sin(timeSec * speed),
+    0.55 + 0.35 * Math.sin(timeSec * 0.7),
+    Math.cos(timeSec * speed),
+  ];
+}
+
+function warmCool(t) {
+  return [
+    lerp(1.0, 0.45, t),
+    lerp(0.85, 0.7, t),
+    lerp(0.55, 1.0, t),
+  ];
+}
+
+/** the FULL PRISM CONCERT: lights, textures, shader acts, cool beat and sound */
+function renderShow(modelMat, view, projection, normalMatrix, timeMs) {
+  if (showPlaying) {
+    if (showLastMs == null) showLastMs = timeMs;
+    showElapsed += (timeMs - showLastMs) / 1000;
+    showLastMs = timeMs;
+    if (showElapsed >= SHOW_LENGTH) showElapsed -= SHOW_LENGTH;
+  } else {
+    showLastMs = null;
+  }
+
+  showPulse = Math.max(0, showPulse - 0.03);
+
+  const phase = getShowPhase(showElapsed);
+  if (phase.name !== showLastPhaseName) {
+    if (showLastPhaseName) playPhaseSting();
+    showLastPhaseName = phase.name;
+  }
+  updateShowHud(phase.name, phase.blurb);
+
+  const t = phase.local;
+  const pulse = showPulse;
+  const beat = 0.5 + 0.5 * Math.sin(showElapsed * Math.PI * 4);
+  const beatKick = beat * beat;
+  tickShowAudio(phase.name, beatKick);
+
+  mat4.rotateY(modelMat, modelMat, showElapsed * 0.85);
+  mat4.rotateX(modelMat, modelMat, Math.sin(showElapsed * 0.45) * 0.18);
+
+  if (phase.mode === 'lit') gl.clearColor(0.08, 0.05, 0.04, 1);
+  else if (phase.mode === 'facets') gl.clearColor(0.04, 0.06, 0.12, 1);
+  else if (phase.mode === 'wire') gl.clearColor(0.02, 0.05, 0.06, 1);
+  else if (phase.mode === 'waves') gl.clearColor(0.06, 0.03, 0.1, 1);
+  else if (phase.mode === 'prism') gl.clearColor(0.05, 0.02, 0.08, 1);
+  else gl.clearColor(0.1, 0.02, 0.08, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+  if (phase.mode === 'lit') {
+    const ang = showElapsed * 2.1;
+    renderLitShowFrame(modelMat, view, projection, normalMatrix, showElapsed, {
+      ...LEVEL1_LIGHTS,
+      ambientColor: warmCool(t),
+      ambientIntensity: lerp(0.04, 0.22, t) + beatKick * 0.06 + pulse * 0.15,
+      dirDir: orbitDir(showElapsed, 1.5),
+      dirColor: warmCool(1 - t),
+      dirIntensity: lerp(0.4, 1.2, t) + beatKick * 0.3,
+      pointColor: rainbow(showElapsed * 0.15),
+      pointIntensity: lerp(0.7, 2.0, t) + pulse * 0.9,
+      pointPos: [
+        Math.cos(ang) * 2.0 + showMouse[0] * 1.0,
+        0.5 + Math.sin(ang * 0.7) * 0.8 + showMouse[1] * 0.55,
+        Math.sin(ang) * 2.0,
+      ],
+      spotColor: [0.45, 0.8, 1.0],
+      spotIntensity: lerp(0.2, 1.8, t) + beatKick * 0.5,
+      spotPos: [Math.sin(ang * 0.9) * 0.6, 2.5, Math.cos(ang * 0.9) * 0.6],
+      spotDir: [0, -1, 0],
+      spotAngleDeg: lerp(32, 14, t),
+      textureBlend: lerp(0.0, 1.0, t),
+      palette: t < 0.45 ? 'fiery' : (t < 0.75 ? 'neon' : 'coffee'),
+      shininess: lerp(18, 100, t),
+      specularScale: lerp(0.2, 1.1, t),
+    });
+    return;
+  }
+
+  if (phase.mode === 'facets') {
+    renderEffect(modelMat, view, projection, normalMatrix, showElapsed, {
+      name: 'facets',
+      color0: rainbow(showElapsed * 0.2),
+      color1: rainbow(showElapsed * 0.2 + 0.33),
+      color2: rainbow(showElapsed * 0.2 + 0.66),
+      hardness: lerp(0.05, 1.0, t),
+      intensity: lerp(0.6, 0.98, t) + pulse * 0.35 + beatKick * 0.12,
+      dirDir: orbitDir(showElapsed, 2.1),
+      dirColor: rainbow(showElapsed * 0.35),
+      dirIntensity: 1.05 + beatKick * 0.55 + pulse * 0.45,
+      ambientIntensity: 0.12 + beatKick * 0.1,
+    });
+    return;
+  }
+
+  if (phase.mode === 'wire') {
+    renderEffect(modelMat, view, projection, normalMatrix, showElapsed, {
+      name: 'wire',
+      edgeColor: rainbow(showElapsed * 0.4 + t),
+      edgeWidth: lerp(0.02, 0.13, beatKick) + pulse * 0.09,
+      edgeBright: 1.5 + beatKick * 1.6 + pulse * 1.3,
+      dirDir: orbitDir(showElapsed, 2.5),
+      dirColor: [0.55, 0.95, 1.0],
+      dirIntensity: 0.5 + beatKick * 0.4,
+      ambientIntensity: 0.04 + pulse * 0.12,
+    });
+    return;
+  }
+
+  if (phase.mode === 'waves') {
+    renderEffect(modelMat, view, projection, normalMatrix, showElapsed, {
+      name: 'waves',
+      waveColorA: rainbow(showElapsed * 0.25),
+      waveColorB: rainbow(showElapsed * 0.25 + 0.5),
+      waveFreq: lerp(5, 13, t),
+      waveSpeed: lerp(1.5, 3.4, t) + pulse * 1.6,
+      waveIntensity: lerp(0.6, 0.98, t) + pulse * 0.28 + beatKick * 0.12,
+      dirDir: orbitDir(showElapsed, 1.7),
+      dirColor: warmCool(beat),
+      dirIntensity: 1.0 + beatKick * 0.55,
+      ambientIntensity: 0.1 + beatKick * 0.12,
+    });
+    return;
+  }
+
+  if (phase.mode === 'prism') {
+    // lighting program again, rainbow concert lights and cycling tiger palettes
+    const ang = showElapsed * 2.6;
+    const palettes = ['fiery', 'neon', 'coffee'];
+    renderLitShowFrame(modelMat, view, projection, normalMatrix, showElapsed, {
+      ...LEVEL1_LIGHTS,
+      ambientColor: rainbow(showElapsed * 0.5),
+      ambientIntensity: 0.12 + beatKick * 0.12 + pulse * 0.2,
+      dirDir: orbitDir(showElapsed, 2.2),
+      dirColor: rainbow(showElapsed * 0.7),
+      dirIntensity: 1.0 + beatKick * 0.7 + pulse * 0.5,
+      pointColor: rainbow(showElapsed * 0.9 + 0.2),
+      pointIntensity: 1.6 + beatKick * 0.8 + pulse,
+      pointPos: [
+        Math.cos(ang) * 2.1 + showMouse[0],
+        0.4 + Math.sin(showElapsed * 2.0) * 0.9 + showMouse[1] * 0.5,
+        Math.sin(ang) * 2.1,
+      ],
+      spotColor: rainbow(showElapsed * 1.1 + 0.4),
+      spotIntensity: 1.5 + beatKick * 0.9,
+      spotPos: [Math.sin(ang * 1.1) * 0.8, 2.3, Math.cos(ang * 1.1) * 0.8],
+      spotDir: [
+        -Math.sin(ang * 1.1) * 0.4,
+        -1,
+        -Math.cos(ang * 1.1) * 0.4,
+      ],
+      spotAngleDeg: 12 + 10 * beatKick,
+      textureBlend: 0.55 + 0.45 * beat,
+      palette: palettes[Math.floor(showElapsed * 2) % 3],
+      shininess: 40 + 80 * beatKick,
+      specularScale: 0.7 + 0.5 * beat,
+    });
+    return;
+  }
+
+  // finale montage through the three artistic shaders, then blackout!
+  const fade = t > 0.78 ? 1 - (t - 0.78) / 0.22 : 1;
+  const slot = Math.floor(t * 12) % 3;
+  if (slot === 0) {
+    renderEffect(modelMat, view, projection, normalMatrix, showElapsed, {
+      name: 'facets',
+      color0: rainbow(showElapsed),
+      color1: rainbow(showElapsed + 0.33),
+      color2: rainbow(showElapsed + 0.66),
+      hardness: 0.75 + 0.25 * beat,
+      intensity: (0.95 + pulse * 0.3) * fade,
+      dirDir: orbitDir(showElapsed, 3.2),
+      dirColor: rainbow(showElapsed * 1.3),
+      dirIntensity: (1.3 + beatKick) * fade,
+      ambientIntensity: 0.14 * fade,
+    });
+  } else if (slot === 1) {
+    renderEffect(modelMat, view, projection, normalMatrix, showElapsed, {
+      name: 'wire',
+      edgeColor: rainbow(showElapsed * 1.5),
+      edgeWidth: 0.04 + beatKick * 0.12 + pulse * 0.08,
+      edgeBright: (2.2 + beatKick + pulse) * fade,
+      dirDir: orbitDir(showElapsed, 3.0),
+      dirColor: [0.5, 1, 0.95],
+      dirIntensity: 0.55 * fade,
+      ambientIntensity: 0.03 * fade,
+    });
+  } else {
+    renderEffect(modelMat, view, projection, normalMatrix, showElapsed, {
+      name: 'waves',
+      waveColorA: rainbow(showElapsed * 0.8),
+      waveColorB: rainbow(showElapsed * 0.8 + 0.5),
+      waveFreq: 11 + beatKick * 7,
+      waveSpeed: 3.2 + pulse * 2.2,
+      waveIntensity: (0.98 + pulse * 0.2) * fade,
+      dirDir: orbitDir(showElapsed, 2.4),
+      dirColor: [1, 0.75, 1],
+      dirIntensity: (1.2 + beatKick) * fade,
+      ambientIntensity: 0.12 * fade,
+    });
+  }
 }
 
 // The browser calls render() once per screen refresh (usually 60 times a
@@ -662,6 +1128,13 @@ function render(timeMs) {
   // level 3: switching to a separate artistic program
   if (currentLevel === 3) {
     renderEffect(model, view, projection, normalMatrix, timeSec);
+    requestAnimationFrame(render);
+    return;
+  }
+
+  // level 4: timed show reusing lighting and effect programs
+  if (currentLevel === 4) {
+    renderShow(model, view, projection, normalMatrix, timeMs);
     requestAnimationFrame(render);
     return;
   }
